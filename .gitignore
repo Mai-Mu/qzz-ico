@@ -1,0 +1,14 @@
+# Python environment and caches
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Local Windows builds
+/build/
+/dist/
+/*.spec
+Thumbs.db
+
+# Icons downloaded when running the app from source
+/*.ico
+!/app_icon.ico

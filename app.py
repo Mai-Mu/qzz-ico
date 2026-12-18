@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from queue import Empty, Queue
 import sys
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 from PIL import Image, ImageDraw, ImageTk
 
 from favicon_fetch import fetch_icon, normalize_site
-from images import TARGET_SIZE, IconResult, fit_image, save_ico
+from images import TARGET_SIZE, IconResult, fit_image, save_ico, save_original
 from windows_shell import configure_windows_process, set_window_icons
 
 
@@ -111,6 +112,11 @@ class FaviconApp:
             'normal': (ACCENT, ACCENT), 'disabled': ('#e1e8f4', '#e1e8f4'),
             'pressed': ('#183a9f', '#183a9f'), 'active': ('#1c43ba', '#1c43ba'),
             'focus': (ACCENT, '#11276a'),
+        })
+        self.button_style(style, 'Secondary', BACKGROUND, ACCENT, '#637490', (100, 38), {
+            'normal': (PANEL, '#b9caf4'), 'disabled': ('#edf1f8', BORDER),
+            'pressed': ('#dbe6ff', '#a4bbfb'), 'active': (SOFT_BLUE, '#afc3ff'),
+            'focus': (PANEL, ACCENT),
         })
         self.button_style(style, 'Size', PANEL, TEXT, '#6c7d99', (126, 33), {
             'normal': (PANEL, BORDER), 'disabled': ('#f6f8fc', BORDER),
@@ -224,8 +230,12 @@ class FaviconApp:
             highlightthickness=0, selectbackground=ACCENT, selectforeground=PANEL,
         )
         path_field.grid(row=1, column=0, sticky='new', padx=(0, p(9)), pady=(p(1), 0))
+        self.save_original_button = ttk.Button(
+            footer, text='保存原图', width=0, command=self.save_source, style='Secondary.TButton', state='disabled',
+        )
+        self.save_original_button.grid(row=0, column=1, rowspan=2, sticky='e', padx=(0, p(6)))
         self.save_button = ttk.Button(footer, text='保存 ICO', width=0, command=self.save, style='Primary.TButton', state='disabled')
-        self.save_button.grid(row=0, column=1, rowspan=2, sticky='e')
+        self.save_button.grid(row=0, column=2, rowspan=2, sticky='e')
 
     def paint_address(self, _event: tk.Event | None = None) -> None:
         width = self.address_box.winfo_width()
@@ -270,6 +280,7 @@ class FaviconApp:
         self.target.set(str(self.folder))
         self.force_256.set(False)
         self.update_size_buttons()
+        self.save_original_button.state(['disabled'])
         self.save_button.state(['disabled'])
         self.preview.itemconfigure(self.preview_image, image='')
         self.preview.itemconfigure('placeholder', state='normal')
@@ -323,9 +334,10 @@ class FaviconApp:
             return
 
         self.result = reply
-        self.target.set(str(self.output_path))
         self.source.set(reply.source)
         self.source_size.set('SVG 矢量' if reply.is_vector else self.format_size(reply.source_size))
+        if reply.original_data and reply.original_extension:
+            self.save_original_button.state(['!disabled'])
         self.save_button.state(['!disabled'])
         self.refresh_preview()
 
@@ -363,16 +375,26 @@ class FaviconApp:
             return
         output = self.result.export_image(self.force_256.get())
         path = self.output_path
+        self.save_file(path, lambda overwrite: save_ico(output, path, overwrite=overwrite))
+
+    def save_source(self) -> None:
+        result = self.result
+        if result is None or self.output_path is None or not result.original_data or not result.original_extension:
+            return
+        path = self.output_path.with_name(f'{self.output_path.stem}-original{result.original_extension}')
+        self.save_file(path, lambda overwrite: save_original(result.original_data, path, overwrite=overwrite))
+
+    def save_file(self, path: Path, write: Callable[[bool], None]) -> None:
         try:
             try:
-                save_ico(output, path)
+                write(False)
             except FileExistsError:
                 if not messagebox.askyesno(
                     '确认覆盖', f'“{path.name}” 已存在，是否覆盖？', default='no', parent=self.root,
                 ):
                     self.show_status('已取消保存。')
                     return
-                save_ico(output, path, overwrite=True)
+                write(True)
         except PermissionError:
             self.show_status('无法写入保存目录或文件正在使用。', error=True)
             return
@@ -381,6 +403,7 @@ class FaviconApp:
             message = f'保存失败（系统错误 {code}）。' if code is not None else '保存失败。'
             self.show_status(message, error=True)
             return
+        self.target.set(str(path))
         self.show_status(f'已保存 {path.name}')
 
 

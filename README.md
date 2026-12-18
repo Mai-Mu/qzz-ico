@@ -1,12 +1,12 @@
 # QzzIco 网页图标下载器
 
-QzzIco 是一款 Windows 桌面工具。输入网站地址或域名即可获取、预览网页图标，并将其保存为 `.ico` 文件。
+QzzIco 是一款 Windows 桌面工具。输入网站地址或域名即可获取、预览网页图标，并保存原图或导出 ICO。
 
 ## 使用方法
 
 1. 双击 `QzzIco.exe`，在「网址或域名」中输入目标地址，例如 `github.com` 或 `https://github.com/explore`。
 2. 点击「获取图标」，查看预览、图标来源、原图尺寸和导出尺寸。
-3. 点击「保存 ICO」。图标按输入网址的域名命名，例如 `github.com.ico`，保存在 `QzzIco.exe` 所在目录。已有同名文件时，程序会先询问是否覆盖。
+3. 点击「保存原图」可原样保存本次获取的图标，例如 `github.com-original.svg`。点击「保存 ICO」可按选定尺寸导出，例如 `github.com.ico`。文件都保存在 `QzzIco.exe` 所在目录，有同名文件时会询问是否覆盖。
 
 ## 图标来源与尺寸
 

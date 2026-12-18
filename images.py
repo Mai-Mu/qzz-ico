@@ -1,19 +1,35 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 import math
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
+from typing import BinaryIO
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 from resvg_py import svg_to_bytes
 
 
 TARGET_SIZE = 256
 MAX_PIXELS = 16_000_000
-RASTER_FORMATS = ('PNG', 'ICO', 'JPEG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'PPM')
+RASTER_EXTENSIONS = {
+    'PNG': '.png',
+    'ICO': '.ico',
+    'JPEG': '.jpg',
+    'MPO': '.mpo',
+    'WEBP': '.webp',
+    'GIF': '.gif',
+    'BMP': '.bmp',
+    'TIFF': '.tiff',
+    'PPM': '.ppm',
+}
+# Pillow's JPEG reader can return MPO, which has no independent reader.
+RASTER_FORMATS = tuple(format_name for format_name in RASTER_EXTENSIONS if format_name != 'MPO')
+PNM_EXTENSIONS = {b'P1': '.pbm', b'P2': '.pgm', b'P4': '.pbm', b'P5': '.pgm', b'Pf': '.pfm'}
 SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 SVG_TAG = f'{{{SVG_NAMESPACE}}}svg'
 SVG_HREFS = ('href', '{http://www.w3.org/1999/xlink}href')
@@ -28,6 +44,8 @@ class IconResult:
     source: str
     source_size: tuple[int, int]
     is_vector: bool = False
+    original_data: bytes = b''
+    original_extension: str = ''
 
     @property
     def quality(self) -> int:
@@ -94,36 +112,60 @@ def render_svg(data: bytes) -> bytes:
 
 def decode_icon(data: bytes, source: str, url: str = '', content_type: str = '') -> IconResult:
     content_type = content_type.partition(';')[0].strip().lower()
-    is_svg = (
+    might_be_svg = (
         content_type == 'image/svg+xml'
         or urlsplit(url).path.lower().endswith('.svg')
         or b'<svg' in data[:4096].lower()
     )
+    is_svg = False
     try:
-        if is_svg:
-            data = render_svg(data)
-        with Image.open(BytesIO(data), formats=RASTER_FORMATS) as original:
+        try:
+            opened = Image.open(BytesIO(data), formats=RASTER_FORMATS)
+        except UnidentifiedImageError:
+            if not might_be_svg:
+                raise
+            opened = Image.open(BytesIO(render_svg(data)), formats=('PNG',))
+            is_svg = True
+
+        with opened as original:
             if original.width * original.height > MAX_PIXELS:
                 raise ValueError('图标的原图尺寸过大。')
             image = ImageOps.exif_transpose(original).convert('RGBA')
+            if is_svg:
+                extension = '.svg'
+            elif original.format == 'PPM':
+                extension = PNM_EXTENSIONS.get(data[:2], '.ppm')
+            else:
+                extension = RASTER_EXTENSIONS[original.format]
     except (OSError, ValueError, SyntaxError, RecursionError, Image.DecompressionBombError) as error:
         raise ValueError('无法读取图标图片。') from error
 
     if not image.getbbox():
         raise ValueError('图标图片为空。')
-    return IconResult(image, source, image.size, is_svg)
+    return IconResult(image, source, image.size, is_svg, data, extension)
 
 
-def save_ico(image: Image.Image, path: Path, *, overwrite: bool = False) -> None:
+@contextmanager
+def _atomic_output(path: Path, *, overwrite: bool) -> Iterator[BinaryIO]:
     # On Windows rename fails if the destination exists, even if it appeared after a check.
     stream = NamedTemporaryFile(dir=path.parent, prefix='.qzz-ico-', suffix='.tmp', delete=False)
     temp_path = Path(stream.name)
     try:
         with stream:
-            image.save(stream, format='ICO', sizes=[image.size])
+            yield stream
         if overwrite:
             temp_path.replace(path)
         else:
             temp_path.rename(path)
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def save_ico(image: Image.Image, path: Path, *, overwrite: bool = False) -> None:
+    with _atomic_output(path, overwrite=overwrite) as stream:
+        image.save(stream, format='ICO', sizes=[image.size])
+
+
+def save_original(data: bytes, path: Path, *, overwrite: bool = False) -> None:
+    with _atomic_output(path, overwrite=overwrite) as stream:
+        stream.write(data)
